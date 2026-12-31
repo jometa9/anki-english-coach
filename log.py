@@ -2,13 +2,23 @@
 """English coach logger.
 
 Usage:
-  log.py [--type fix|vocab|tense] "front" "back" "note"   log one card
-  log.py --sync                            retry pushing pending cards to Anki
+  log.py [--type KIND] "front" "back" "note"   log one card
+  log.py --sync                                retry pushing pending cards to Anki
 
-Card types (default fix):
-  fix    front = your original text,       back = corrected English + reason
-  vocab  front = English word + example,   back = meaning in Spanish + usage note
-  tense  front = Spanish sentence + tense, back = English sentence + tense rule
+Kinds (default fix):
+  fix           front = your original text           back = corrected English
+  tense         front = Spanish sentence (tense)     back = English sentence
+  preposition   front = sentence with the wrong/missing preposition
+                                                     back = correct sentence
+  vocab         front = word: example sentence       back = Spanish meaning
+  phrasal       front = phrasal verb: example        back = Spanish meaning
+  collocation   front = natural word pair: example   back = Spanish meaning
+  false-friend  front = English word: example        back = real Spanish meaning (and the trap)
+
+The note is a short rule or usage tip. vocab, phrasal, collocation and
+false-friend also get a reversed card (Spanish meaning -> write the English),
+so you practice producing English, not only recognizing it. Every card reads
+its English aloud with Anki's built-in text-to-speech.
 
 Every entry is appended to ~/Desktop/english-mistakes.csv (Anki-importable).
 It is also pushed to Anki via AnkiConnect (localhost:8765) when Anki is open;
@@ -20,25 +30,59 @@ HOME = os.path.expanduser("~")
 CSV_PATH = os.path.join(HOME, "Desktop", "english-mistakes.csv")
 PENDING = os.path.join(HOME, ".english-coach", "pending.jsonl")
 DECK = "English::Mistakes"
+MODEL = "English Coach"
 ANKI_URL = "http://127.0.0.1:8765"
+FIELDS = ["Front", "Back", "Note", "English", "Reverse", "Kind"]
+
+# kind -> (field spoken aloud, gets a reversed card)
+KINDS = {
+    "fix": ("Back", False),
+    "tense": ("Back", False),
+    "preposition": ("Back", False),
+    "vocab": ("Front", True),
+    "phrasal": ("Front", True),
+    "collocation": ("Front", True),
+    "false-friend": ("Front", True),
+}
+
+CSS = """.card { font-family: -apple-system, sans-serif; font-size: 22px; text-align: center; }
+.kind { font-size: 14px; opacity: .6; margin-bottom: 12px; }
+.note { font-size: 17px; font-style: italic; margin-top: 12px; }"""
+TEMPLATES = [
+    {"Name": "Recall",
+     "Front": '<div class="kind">{{Kind}}</div>{{Front}}',
+     "Back": '{{FrontSide}}<hr id="answer"><b>{{Back}}</b>'
+             '<div class="note">{{Note}}</div>{{tts en_US:English}}'},
+    {"Name": "Write in English",
+     "Front": '{{#Reverse}}<div class="kind">{{Kind}}: write it in English</div>'
+              '{{Reverse}}{{/Reverse}}',
+     "Back": '{{FrontSide}}<hr id="answer"><b>{{English}}</b>'
+             '<div class="note">{{Note}}</div>{{tts en_US:English}}'},
+]
 
 
-TYPES = {"fix": "", "vocab": "Vocab: ", "tense": "Tense: "}
+def build(kind, front, back, note):
+    spoken, reverse = KINDS[kind]
+    esc = lambda t: html.escape(t, quote=False)
+    f = {"Front": esc(front), "Back": esc(back), "Note": esc(note), "Kind": kind}
+    f["English"] = f[spoken]
+    f["Reverse"] = f["Back"] if reverse else ""
+    return f
 
 
-def card(original, corrected, reason, kind="fix"):
-    front = TYPES[kind] + html.escape(original)
-    back = f"<b>{html.escape(corrected)}</b><br><i>{html.escape(reason)}</i>"
-    return front, back
-
-
-def append_csv(front, back, date, kind):
+def append_csv(fields, kind, date):
+    if os.path.exists(CSV_PATH):
+        with open(CSV_PATH, encoding="utf-8") as f:
+            if f"#notetype:{MODEL}" not in f.read(300):
+                f.close()
+                os.rename(CSV_PATH, CSV_PATH.replace(".csv", "-basic.csv"))
     new = not os.path.exists(CSV_PATH)
     with open(CSV_PATH, "a", newline="", encoding="utf-8") as f:
         if new:
-            f.write("#separator:Comma\n#html:true\n#notetype:Basic\n"
-                    f"#deck:{DECK}\n#tags column:3\n")
-        csv.writer(f).writerow([front, back, f"english-coach {kind} {date}"])
+            f.write(f"#separator:Comma\n#html:true\n#notetype:{MODEL}\n"
+                    f"#deck:{DECK}\n#columns:{','.join(FIELDS)},Tags\n"
+                    f"#tags column:{len(FIELDS) + 1}\n")
+        csv.writer(f).writerow([fields[k] for k in FIELDS] + [f"english-coach {kind} {date}"])
 
 
 def anki(action, **params):
@@ -51,6 +95,12 @@ def anki(action, **params):
     return out["result"]
 
 
+def ensure_model():
+    if MODEL not in anki("modelNames"):
+        anki("createModel", modelName=MODEL, inOrderFields=FIELDS, css=CSS,
+             isCloze=False, cardTemplates=TEMPLATES)
+
+
 def sync():
     if not os.path.exists(PENDING):
         return 0
@@ -60,9 +110,9 @@ def sync():
         return 0
     try:
         anki("createDeck", deck=DECK)
-        notes = [{"deckName": DECK, "modelName": "Basic",
-                  "fields": {"Front": i["front"], "Back": i["back"]},
-                  "tags": ["english-coach", i.get("kind", "fix")],
+        ensure_model()
+        notes = [{"deckName": DECK, "modelName": MODEL, "fields": i["fields"],
+                  "tags": ["english-coach", i["kind"]],
                   "options": {"allowDuplicate": False}} for i in items]
         anki("addNotes", notes=notes)  # duplicates come back as null, fine
     except Exception:
@@ -79,14 +129,12 @@ def main():
     args, kind = sys.argv[1:], "fix"
     if args[:1] == ["--type"] and len(args) > 1:
         kind, args = args[1], args[2:]
-    if len(args) != 3 or kind not in TYPES:
+    if len(args) != 3 or kind not in KINDS:
         sys.exit(__doc__)
-    original, corrected, reason = (a.strip() for a in args)
-    date = datetime.date.today().isoformat()
-    front, back = card(original, corrected, reason, kind)
-    append_csv(front, back, date, kind)
+    fields = build(kind, *(a.strip() for a in args))
+    append_csv(fields, kind, datetime.date.today().isoformat())
     with open(PENDING, "a", encoding="utf-8") as f:
-        f.write(json.dumps({"front": front, "back": back, "kind": kind}) + "\n")
+        f.write(json.dumps({"fields": fields, "kind": kind}) + "\n")
     n = sync()
     print("logged (csv + anki)" if n > 0 else "logged (csv; anki pending)")
 

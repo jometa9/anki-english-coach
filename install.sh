@@ -29,13 +29,25 @@ json.dump(s, open(p, "w"), indent=2)
 PY
 echo "Claude Code hook installed (backup: $DEST/settings.backup.json)"
 
+# Slash commands: /english-review and /english-read
+mkdir -p "$HOME/.claude/commands"
+cp "$DIR"/commands/*.md "$HOME/.claude/commands/"
+echo "Claude Code commands installed: /english-review, /english-read"
+
 # Codex: append the rule to the global AGENTS.md if Codex is installed.
 if [ -d "$HOME/.codex" ]; then
+  mkdir -p "$HOME/.codex/prompts"
+  cp "$DIR"/commands/*.md "$HOME/.codex/prompts/"
   AG="$HOME/.codex/AGENTS.md"
-  if ! grep -q "# English coach" "$AG" 2>/dev/null; then
-    { [ -s "$AG" ] && echo; cat "$DIR/codex-AGENTS.md"; } >> "$AG"
-    echo "Codex rule added to $AG"
-  fi
+  # Replace any previous coach section (it runs to the end of the file) with the current one.
+  python3 - "$AG" "$DIR/codex-AGENTS.md" <<'PY'
+import os, sys
+ag, rule = sys.argv[1], open(sys.argv[2]).read()
+s = open(ag).read() if os.path.exists(ag) else ""
+s = s.split("# English coach")[0].rstrip()
+open(ag, "w").write((s + "\n\n" if s else "") + rule)
+PY
+  echo "Codex rule and prompts installed"
 fi
 
 echo "Done. Open Anki with the AnkiConnect add-on (code 2055492159) to get cards pushed directly."
