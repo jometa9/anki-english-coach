@@ -10,7 +10,13 @@ Every prompt you write gets a short coaching block before the agent does its nor
 
 The agent then replies and works **in English**, as usual.
 
-Each correction becomes a flashcard:
+Cards come from three kinds of lessons, pulled from what you write and from the task you're working on. Long prompts get split into several lessons (up to 6 cards):
+
+- **fix**: your original text, then the corrected English and why.
+- **vocab**: a useful word in an example sentence from your context, then its meaning and a usage note.
+- **tense**: a sentence from your context with the tense named, then the English version and when to use that tense. It focuses on tenses Spanish speakers mix up: present perfect vs past simple, conditionals, gerund vs infinitive.
+
+Cards are tagged by kind (`fix`, `vocab`, `tense`) so you can filter them in Anki. Each one is:
 
 - Pushed straight into Anki (deck `English::Mistakes`) through [AnkiConnect](https://ankiweb.net/shared/info/2055492159) when Anki is open.
 - Always appended to `~/Desktop/english-mistakes.csv` as a backup. The file has Anki import headers, so **File > Import** works with no setup.

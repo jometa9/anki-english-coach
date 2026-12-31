@@ -2,8 +2,13 @@
 """English coach logger.
 
 Usage:
-  log.py "original" "corrected" "reason"   log one mistake
+  log.py [--type fix|vocab|tense] "front" "back" "note"   log one card
   log.py --sync                            retry pushing pending cards to Anki
+
+Card types (default fix):
+  fix    front = your original text,       back = corrected English + reason
+  vocab  front = English word + example,   back = meaning in Spanish + usage note
+  tense  front = Spanish sentence + tense, back = English sentence + tense rule
 
 Every entry is appended to ~/Desktop/english-mistakes.csv (Anki-importable).
 It is also pushed to Anki via AnkiConnect (localhost:8765) when Anki is open;
@@ -18,19 +23,22 @@ DECK = "English::Mistakes"
 ANKI_URL = "http://127.0.0.1:8765"
 
 
-def card(original, corrected, reason):
-    front = html.escape(original)
+TYPES = {"fix": "", "vocab": "Vocab: ", "tense": "Tense: "}
+
+
+def card(original, corrected, reason, kind="fix"):
+    front = TYPES[kind] + html.escape(original)
     back = f"<b>{html.escape(corrected)}</b><br><i>{html.escape(reason)}</i>"
     return front, back
 
 
-def append_csv(front, back, date):
+def append_csv(front, back, date, kind):
     new = not os.path.exists(CSV_PATH)
     with open(CSV_PATH, "a", newline="", encoding="utf-8") as f:
         if new:
             f.write("#separator:Comma\n#html:true\n#notetype:Basic\n"
                     f"#deck:{DECK}\n#tags column:3\n")
-        csv.writer(f).writerow([front, back, f"english-coach {date}"])
+        csv.writer(f).writerow([front, back, f"english-coach {kind} {date}"])
 
 
 def anki(action, **params):
@@ -54,7 +62,7 @@ def sync():
         anki("createDeck", deck=DECK)
         notes = [{"deckName": DECK, "modelName": "Basic",
                   "fields": {"Front": i["front"], "Back": i["back"]},
-                  "tags": ["english-coach"],
+                  "tags": ["english-coach", i.get("kind", "fix")],
                   "options": {"allowDuplicate": False}} for i in items]
         anki("addNotes", notes=notes)  # duplicates come back as null, fine
     except Exception:
@@ -68,14 +76,17 @@ def main():
         n = sync()
         print("anki not reachable, cards kept pending" if n < 0 else f"synced {n}")
         return
-    if len(sys.argv) != 4:
+    args, kind = sys.argv[1:], "fix"
+    if args[:1] == ["--type"] and len(args) > 1:
+        kind, args = args[1], args[2:]
+    if len(args) != 3 or kind not in TYPES:
         sys.exit(__doc__)
-    original, corrected, reason = (a.strip() for a in sys.argv[1:])
+    original, corrected, reason = (a.strip() for a in args)
     date = datetime.date.today().isoformat()
-    front, back = card(original, corrected, reason)
-    append_csv(front, back, date)
+    front, back = card(original, corrected, reason, kind)
+    append_csv(front, back, date, kind)
     with open(PENDING, "a", encoding="utf-8") as f:
-        f.write(json.dumps({"front": front, "back": back}) + "\n")
+        f.write(json.dumps({"front": front, "back": back, "kind": kind}) + "\n")
     n = sync()
     print("logged (csv + anki)" if n > 0 else "logged (csv; anki pending)")
 
